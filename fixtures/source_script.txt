@@ -1,0 +1,1 @@
+This episode builds an automated caption checker. ElevenLabs narration goes to Scribe v3 and to a local whisper.cpp model. A Python script compares both transcripts with the source script, fixes technical terms like Antigravity and agy -p, and writes clean captions. Then the QC report shows where the two engines disagree on timing.

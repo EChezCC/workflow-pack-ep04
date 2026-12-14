@@ -1,0 +1,75 @@
+name: Caption checker CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stub-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/transcribe_scribe.py scripts/transcribe_whisper.py scripts/diff_captions.py
+          bash -n scripts/run_pipeline.sh scripts/summarize_qc.sh
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+      - name: Stub end-to-end pipeline (no network, no keys, no agy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/run_pipeline.sh --stub
+
+      - name: Verify captions and QC report
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s out/captions_checked.srt
+          test -s out/qc_report.json
+          test -s out/qc_report.md
+          test -s out/qc_summary.md
+          python3 - <<'PY'
+          import json, re
+          srt = open("out/captions_checked.srt", encoding="utf-8").read()
+          source = open("fixtures/source_script.txt", encoding="utf-8").read().split()
+          body = [ln for ln in srt.splitlines() if ln and not ln.isdigit() and "-->" not in ln]
+          assert " ".join(body).split() == source, "SRT text differs from the source script"
+          assert "whisper.cpp" in srt and "Scribe v3" in srt, "technical terms not restored"
+          assert "whisper cpp" not in srt and "v three" not in srt, "misheard term leaked into SRT"
+          for n, b in enumerate(srt.strip().split("\n\n"), 1):
+              lines = b.splitlines()
+              assert lines[0] == str(n), b
+              assert re.fullmatch(r"\d\d:\d\d:\d\d,\d\d\d --> \d\d:\d\d:\d\d,\d\d\d", lines[1]), b
+          r = json.load(open("out/qc_report.json", encoding="utf-8"))
+          for key in ("timestamp_utc", "commit_sha", "audio_duration_sec", "engines", "alignment", "flagged_diffs", "status"):
+              assert key in r, key
+          assert r["engines"]["scribe"]["model_id"] == "scribe_v3"
+          assert r["status"] == "REVIEW", "fixture has known errors and drift, expected REVIEW"
+          assert len(r["alignment"]["drift_spans_over_250ms"]) == 1
+          for key in ("matched_word_count", "median_offset_ms", "p95_offset_ms", "max_offset_ms", "drift_spans_over_250ms"):
+              assert key in r["alignment"], key
+          print("captions and QC report ok:", r["status"], "commit", r["commit_sha"])
+          PY
+          {
+            echo "# Stub caption check"
+            echo
+            echo "The stub pipeline ran on synthetic fixtures. No API key, network call, or agy run was used."
+            echo
+            cat out/qc_report.md
+            echo
+            echo "## captions_checked.srt"
+            echo
+            echo '```srt'
+            cat out/captions_checked.srt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
